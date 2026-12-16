@@ -86,3 +86,9 @@ class GraphStore(Protocol):
     def add_edge(self, edge: Edge) -> int:
         """Persist edge; return its assigned id."""
         ...
+
+from typing import List
+from core.security.models import RawFinding
+
+class Scanner(Protocol):
+    def scan(self, repo_path: str) -> List[RawFinding]: ...        
