@@ -2,7 +2,7 @@
 If you're writing logic here, it belongs in /core instead.
 
 Step 2: /health + /clone.
-Security extension phase 2: /scan and /findings (Bandit findings mapped onto
+Security extension: /scan, /findings (phase 2), /investigate (phase 3) (Bandit findings mapped onto
 graph nodes). Step 10: /index wired to the real pipeline (clone -> parse ->
 resolve -> SQLite -> BM25, steps 3-6), and /ask wired to QAAgent (step 7).
 
@@ -41,6 +41,7 @@ from adapters.security.bandit_scanner import BanditScanner
 from adapters.storage.sqlite_store import SqliteGraphStore
 from adapters.vcs.github_scanner import GitHubScanner
 from core.agent.flow_tracer import FlowTracer
+from core.agent.investigator import Investigator
 from core.agent.qa_agent import QAAgent
 from core.graph.graph_builder import GraphBuilder
 from core.security.models import CATEGORIES, Level
@@ -91,6 +92,11 @@ class FindingsRequest(BaseModel):
     url: str
     category: Optional[str] = None
     min_severity: Optional[str] = None  # "LOW" | "MEDIUM" | "HIGH"
+
+
+class InvestigateRequest(BaseModel):
+    url: str
+    finding_id: int
 
 
 @app.get("/health")
@@ -301,6 +307,23 @@ def findings(req: FindingsRequest):
             },
         })
     return {"findings": items, "count": len(items)}
+
+
+@app.post("/investigate")
+def investigate(req: InvestigateRequest):
+    """Evidence-grounded investigation of one stored finding: containing
+    function, callers/callees, call reachability, and an LLM explanation
+    validated against the graph. Status is deterministic: "potential_issue"
+    or "needs_further_investigation", never "confirmed"."""
+    store, repo = _open_indexed(req.url)
+    finding = store.get_finding(req.finding_id)
+    if finding is None or finding.repo_id != repo.id:
+        raise HTTPException(status_code=404, detail="Finding not found.")
+    try:
+        llm = _get_llm()
+    except RuntimeError as exc:
+        raise HTTPException(status_code=500, detail=str(exc)) from exc
+    return Investigator(store, llm).investigate(req.finding_id)
 
 
 # ---------------- internals ----------------

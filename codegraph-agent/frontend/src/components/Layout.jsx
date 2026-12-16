@@ -44,6 +44,9 @@ export default function Layout({ repoName, repoUrl, mode, children }) {
             <Link to={`/flow${qs}`} className={`mode-tab${mode === "flow" ? " active" : ""}`}>
               Flow Trace
             </Link>
+            <Link to={`/security${qs}`} className={`mode-tab${mode === "security" ? " active" : ""}`}>
+              Security
+            </Link>
           </nav>
         )}
         <span className={`status-dot ${statusClass}`}>{statusLabel}</span>
