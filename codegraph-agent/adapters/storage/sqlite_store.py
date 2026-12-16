@@ -13,6 +13,7 @@ from typing import List, Optional, Sequence
 from core.graph.models import Edge, EdgeType, Node, NodeType, Repo, Subgraph
 from core.retrieval.bm25_retriever import BM25Retriever
 from core.retrieval.interfaces import Direction, GraphStore
+from core.security.models import Finding, Level, RawFinding
 
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS repos (
@@ -48,9 +49,35 @@ CREATE TABLE IF NOT EXISTS edges (
 );
 CREATE INDEX IF NOT EXISTS idx_edges_source ON edges(source_node_id, type);
 CREATE INDEX IF NOT EXISTS idx_edges_target ON edges(target_node_id, type);
+
+CREATE TABLE IF NOT EXISTS findings (
+    id          INTEGER PRIMARY KEY AUTOINCREMENT,
+    repo_id     INTEGER NOT NULL REFERENCES repos(id),
+    node_id     INTEGER REFERENCES nodes(id),
+    tool        TEXT NOT NULL,
+    rule_id     TEXT NOT NULL,
+    category    TEXT NOT NULL,
+    title       TEXT NOT NULL,
+    description TEXT NOT NULL DEFAULT '',
+    severity    TEXT NOT NULL,
+    confidence  TEXT NOT NULL,
+    file_path   TEXT NOT NULL,
+    start_line  INTEGER NOT NULL,
+    end_line    INTEGER NOT NULL,
+    cwe         INTEGER,
+    code_snippet TEXT NOT NULL DEFAULT ''
+);
+CREATE INDEX IF NOT EXISTS idx_findings_repo ON findings(repo_id);
+CREATE INDEX IF NOT EXISTS idx_findings_node ON findings(node_id);
 """
 
 _EXTERNAL_FILE = "<external>"  # keep in sync with core/graph/graph_builder.py
+
+_FINDING_SELECT = (
+    "SELECT id, repo_id, node_id, tool, rule_id, category, title, description, "
+    "severity, confidence, file_path, start_line, end_line, cwe, code_snippet "
+    "FROM findings"
+)
 
 
 class SqliteGraphStore:
@@ -192,6 +219,75 @@ class SqliteGraphStore:
         self._conn.commit()
         return cur.lastrowid
 
+    # ---- security findings (additive; graph contract above is untouched) ----
+
+    def get_node_at(self, repo_id: int, file_path: str, line: int) -> Optional[Node]:
+        """Innermost graph node whose line span contains `line` in `file_path`.
+
+        Innermost = smallest span, so a finding inside a method maps to the
+        method, not its class or the file. A FILE node is returned only when
+        nothing smaller covers the line (module-level code, e.g. a hardcoded
+        constant). None if the file isn't in the graph at all. External stub
+        nodes (file_path="<external>") are never returned.
+        """
+        row = self._conn.execute(
+            "SELECT id, repo_id, type, name, file_path, start_line, end_line, "
+            "source_text, docstring FROM nodes "
+            "WHERE repo_id = ? AND file_path = ? AND file_path != ? "
+            "AND start_line <= ? AND end_line >= ? "
+            "ORDER BY (end_line - start_line) ASC, (type = ?) ASC, start_line DESC "
+            "LIMIT 1",
+            (repo_id, file_path, _EXTERNAL_FILE, line, line, NodeType.FILE.value),
+        ).fetchone()
+        return self._row_to_node(row) if row else None
+
+    def get_finding(self, finding_id: int) -> Optional[Finding]:
+        row = self._conn.execute(
+            _FINDING_SELECT + " WHERE id = ?", (finding_id,)).fetchone()
+        return self._row_to_finding(row) if row else None
+
+    def add_finding(self, repo_id: int, raw: RawFinding,
+                    node_id: Optional[int] = None) -> int:
+        cur = self._conn.execute(
+            "INSERT INTO findings (repo_id, node_id, tool, rule_id, category, "
+            "title, description, severity, confidence, file_path, start_line, "
+            "end_line, cwe, code_snippet) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            (repo_id, node_id, raw.tool, raw.rule_id, raw.category, raw.title,
+             raw.description, raw.severity.value, raw.confidence.value,
+             raw.file_path, raw.start_line, raw.end_line, raw.cwe,
+             raw.code_snippet),
+        )
+        self._conn.commit()
+        return cur.lastrowid
+
+    def clear_findings(self, repo_id: int, tool: Optional[str] = None) -> None:
+        """Drop previous findings so a re-scan replaces instead of duplicating."""
+        if tool is None:
+            self._conn.execute("DELETE FROM findings WHERE repo_id = ?", (repo_id,))
+        else:
+            self._conn.execute(
+                "DELETE FROM findings WHERE repo_id = ? AND tool = ?",
+                (repo_id, tool))
+        self._conn.commit()
+
+    def list_findings(self, repo_id: int, category: Optional[str] = None,
+                      min_severity: Optional[Level] = None) -> List[Finding]:
+        sql = _FINDING_SELECT + " WHERE repo_id = ?"
+        params: list = [repo_id]
+        if category:
+            sql += " AND category = ?"
+            params.append(category)
+        rank = {Level.HIGH: 3, Level.MEDIUM: 2, Level.LOW: 1}
+        findings = [self._row_to_finding(r)
+                    for r in self._conn.execute(sql, params).fetchall()]
+        if min_severity is not None:
+            findings = [f for f in findings if rank[f.severity] >= rank[min_severity]]
+        # most severe first, then most confident, then stable by file/line
+        findings.sort(key=lambda f: (-rank[f.severity], -rank[f.confidence],
+                                     f.file_path, f.start_line))
+        return findings
+
     # ---- internals ----
 
     def _fetch_nodes_by_ids(self, ids: Sequence[int]) -> List[Node]:
@@ -258,4 +354,13 @@ class SqliteGraphStore:
             id=node_id, repo_id=repo_id, type=NodeType(type_str), name=name,
             file_path=file_path, start_line=start_line, end_line=end_line,
             source_text=source_text, docstring=docstring,
+        )
+
+    @staticmethod
+    def _row_to_finding(r) -> Finding:
+        return Finding(
+            id=r[0], repo_id=r[1], node_id=r[2], tool=r[3], rule_id=r[4],
+            category=r[5], title=r[6], description=r[7],
+            severity=Level(r[8]), confidence=Level(r[9]), file_path=r[10],
+            start_line=r[11], end_line=r[12], cwe=r[13], code_snippet=r[14],
         )

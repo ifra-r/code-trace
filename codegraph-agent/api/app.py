@@ -2,7 +2,8 @@
 If you're writing logic here, it belongs in /core instead.
 
 Step 2: /health + /clone.
-Step 10 (this revision): /index wired to the real pipeline (clone -> parse ->
+Security extension phase 2: /scan and /findings (Bandit findings mapped onto
+graph nodes). Step 10: /index wired to the real pipeline (clone -> parse ->
 resolve -> SQLite -> BM25, steps 3-6), and /ask wired to QAAgent (step 7).
 
 DB PATH CONVENTION (established here, since nothing upstream fixed one):
@@ -36,11 +37,14 @@ from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
 
 from adapters.parsing.python_parser import PythonParser
+from adapters.security.bandit_scanner import BanditScanner
 from adapters.storage.sqlite_store import SqliteGraphStore
 from adapters.vcs.github_scanner import GitHubScanner
 from core.agent.flow_tracer import FlowTracer
 from core.agent.qa_agent import QAAgent
 from core.graph.graph_builder import GraphBuilder
+from core.security.models import CATEGORIES, Level
+from core.security.scan_service import scan_and_map
 
 app = FastAPI(title="CodeTrace")
 
@@ -77,6 +81,16 @@ class TraceRequest(BaseModel):
     url: str
     query: str
     target: Optional[str] = None
+
+
+class ScanRequest(BaseModel):
+    url: str
+
+
+class FindingsRequest(BaseModel):
+    url: str
+    category: Optional[str] = None
+    min_severity: Optional[str] = None  # "LOW" | "MEDIUM" | "HIGH"
 
 
 @app.get("/health")
@@ -239,7 +253,79 @@ def trace(req: TraceRequest):
     return result
 
 
+@app.post("/scan")
+def scan(req: ScanRequest):
+    """Run Bandit over an already-indexed repo and store the findings, each
+    linked to the innermost graph node containing it. Re-scanning replaces
+    the previous Bandit findings. Findings are POTENTIAL issues only."""
+    store, repo = _open_indexed(req.url)
+    try:
+        summary = scan_and_map(store, BanditScanner(), repo.id,
+                               repo.local_path, tool="bandit")
+    except RuntimeError as exc:  # bandit missing / crashed / timed out
+        raise HTTPException(status_code=500, detail=str(exc)) from exc
+    return {"status": "scanned", **summary}
+
+
+@app.post("/findings")
+def findings(req: FindingsRequest):
+    """List stored findings (most severe first), each with the graph node it
+    maps to (or null). Optional filters: category, min_severity."""
+    if req.category is not None and req.category not in CATEGORIES:
+        raise HTTPException(status_code=400,
+                             detail=f"unknown category: {req.category}")
+    min_sev = None
+    if req.min_severity is not None:
+        try:
+            min_sev = Level(req.min_severity.upper())
+        except ValueError as exc:
+            raise HTTPException(status_code=400,
+                                 detail=f"unknown severity: {req.min_severity}") from exc
+
+    store, repo = _open_indexed(req.url)
+    items = []
+    for f in store.list_findings(repo.id, category=req.category,
+                                  min_severity=min_sev):
+        node = store.get_node(f.node_id) if f.node_id is not None else None
+        items.append({
+            "id": f.id, "tool": f.tool, "rule_id": f.rule_id,
+            "category": f.category, "title": f.title,
+            "description": f.description,
+            "severity": f.severity.value, "confidence": f.confidence.value,
+            "file_path": f.file_path, "start_line": f.start_line,
+            "end_line": f.end_line, "cwe": f.cwe,
+            "code_snippet": f.code_snippet,
+            "node": None if node is None else {
+                "id": node.id, "type": node.type.value, "name": node.name,
+                "start_line": node.start_line, "end_line": node.end_line,
+            },
+        })
+    return {"findings": items, "count": len(items)}
+
+
 # ---------------- internals ----------------
+
+def _open_indexed(url: str):
+    """Shared by /scan and /findings: resolve url -> (store, repo), 404 if the
+    repo hasn't been indexed. Same checks /ask and /trace do inline."""
+    try:
+        local_path = scanner.clone(url)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except RuntimeError as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+
+    db_path = _db_path_for(Path(local_path).name)
+    if not db_path.exists():
+        raise HTTPException(status_code=404,
+                             detail="Repository not indexed yet. Index it first.")
+    store = SqliteGraphStore(str(db_path))
+    repo = store.get_repo_by_url(url)
+    if repo is None:
+        raise HTTPException(status_code=404,
+                             detail="Repository not indexed yet. Index it first.")
+    return store, repo
+
 
 def _db_path_for(repo_name: str) -> Path:
     return _DB_ROOT / repo_name / "graph.db"
