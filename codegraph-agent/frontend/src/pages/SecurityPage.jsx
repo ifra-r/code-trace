@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import Layout from "../components/Layout.jsx";
 import LoadingDots from "../components/LoadingDots.jsx";
+import FindingInvestigation, { StatusBadge } from "../components/FindingInvestigation.jsx";
 import { api } from "../api.js";
 import "../security.css";
 
@@ -18,7 +19,7 @@ function SeverityBadge({ level }) {
   return <span className={`sev-badge sev-${level.toLowerCase()}`}>{level}</span>;
 }
 
-function FindingRow({ finding, expanded, onToggle }) {
+function FindingRow({ finding, repoUrl, expanded, onToggle, result, onResult }) {
   const f = finding;
   const lines =
     f.start_line === f.end_line ? `${f.start_line}` : `${f.start_line}-${f.end_line}`;
@@ -61,6 +62,7 @@ function FindingRow({ finding, expanded, onToggle }) {
         <div className="finding-side">
           <span className="finding-rule">{f.rule_id}</span>
           <span className="finding-conf">{f.confidence.toLowerCase()} confidence</span>
+          {result && <StatusBadge status={result.status} />}
         </div>
       </div>
 
@@ -69,6 +71,12 @@ function FindingRow({ finding, expanded, onToggle }) {
           <p className="finding-desc">{f.description}</p>
           {f.cwe && <p className="finding-cwe">CWE-{f.cwe}</p>}
           {f.code_snippet && <pre className="finding-code">{f.code_snippet}</pre>}
+          <FindingInvestigation
+            repoUrl={repoUrl}
+            finding={f}
+            result={result}
+            onResult={onResult}
+          />
         </div>
       )}
     </div>
@@ -89,6 +97,7 @@ export default function SecurityPage() {
   const [minSeverity, setMinSeverity] = useState("ALL");
   const [category, setCategory] = useState("ALL");
   const [expandedId, setExpandedId] = useState(null);
+  const [investigations, setInvestigations] = useState({}); // finding id -> result
 
   useEffect(() => {
     if (!repoUrl) navigate("/");
@@ -117,6 +126,7 @@ export default function SecurityPage() {
       const summary = await api.scan(repoUrl);
       setScanSummary(summary);
       setExpandedId(null);
+      setInvestigations({}); // finding ids change on re-scan
       await loadFindings();
       setScanState("idle");
     } catch (err) {
@@ -262,8 +272,11 @@ export default function SecurityPage() {
                 <FindingRow
                   key={f.id}
                   finding={f}
+                  repoUrl={repoUrl}
                   expanded={expandedId === f.id}
                   onToggle={() => setExpandedId(expandedId === f.id ? null : f.id)}
+                  result={investigations[f.id]}
+                  onResult={(r) => setInvestigations((prev) => ({ ...prev, [f.id]: r }))}
                 />
               ))}
               {visible.length === 0 && (

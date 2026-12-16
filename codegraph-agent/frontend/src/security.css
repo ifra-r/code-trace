@@ -143,6 +143,7 @@ button.seg-btn.active:hover:not(:disabled) {
 .finding-fn strong { color: var(--accent); font-family: var(--font-mono); font-weight: 600; }
 .finding-unlinked { font-style: italic; }
 .finding-side { display: flex; flex-direction: column; align-items: flex-end; gap: 2px; flex-shrink: 0; }
+.finding-side .inv-status { margin-top: 4px; font-size: 0.68rem; }
 .finding-rule { font-family: var(--font-mono); font-size: 0.8rem; font-weight: 600; }
 .finding-conf { font-size: 0.75rem; color: var(--text-muted); }
 
@@ -164,4 +165,52 @@ button.seg-btn.active:hover:not(:disabled) {
 @media (max-width: 640px) {
   .finding-side { display: none; }
   .security-count { margin-left: 0; }
+}
+
+/* ---------- investigation panel ---------- */
+
+.inv { margin-top: 18px; padding-top: 16px; border-top: 1px dashed var(--border); }
+.inv-actions { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; }
+.inv-error { margin-top: 12px; padding: 12px 16px; border-radius: var(--radius-md); border: 1px solid var(--error); }
+.inv-result { margin-top: 16px; }
+.inv-status-row { display: flex; align-items: flex-start; gap: 12px; flex-wrap: wrap; }
+.inv-reason { color: var(--text-muted); font-size: 0.9rem; line-height: 1.5; flex: 1; min-width: 220px; }
+.inv-status {
+  flex-shrink: 0;
+  padding: 4px 12px;
+  border-radius: var(--radius-pill);
+  font-size: 0.74rem;
+  font-weight: 700;
+  letter-spacing: 0.03em;
+  white-space: nowrap;
+}
+.inv-status-potential { color: var(--sev-medium); background: var(--sev-medium-bg); }
+.inv-status-needs { color: var(--text-muted); background: var(--bg-sunken); border: 1px solid var(--border); }
+
+.inv-section { margin-top: 20px; min-width: 0; }
+.inv-section h4 {
+  margin: 0 0 8px;
+  font-size: 0.78rem;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--text-muted);
+}
+.inv-chunk { margin-bottom: 12px; min-width: 0; }
+.inv-chunk p { margin: 0 0 6px; line-height: 1.55; }
+.inv-chips { display: flex; flex-wrap: wrap; gap: 6px; min-width: 0; }
+.inv-none { color: var(--text-muted); font-size: 0.85rem; font-style: italic; }
+.inv-reach { margin: 0 0 4px; line-height: 1.5; }
+.inv-reach-label { margin: 0; font-size: 0.78rem; color: var(--text-muted); }
+.inv-cols { display: grid; grid-template-columns: 1fr 1fr; gap: 20px; }
+.inv-cols > div { min-width: 0; }
+.inv-graph {
+  width: 100%;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  overflow: hidden;
+  background: var(--bg-sunken);
+}
+
+@media (max-width: 640px) {
+  .inv-cols { grid-template-columns: 1fr; }
 }
