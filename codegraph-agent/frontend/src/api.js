@@ -21,4 +21,12 @@ export const api = {
     request("/ask", { method: "POST", body: { url, question } }),
   trace: (url, query, target) =>
     request("/trace", { method: "POST", body: { url, query, target: target || null } }),
+  scan: (url) => request("/scan", { method: "POST", body: { url } }),
+  findings: (url, category, minSeverity) =>
+    request("/findings", {
+      method: "POST",
+      body: { url, category: category || null, min_severity: minSeverity || null },
+    }),
+  investigate: (url, findingId) =>
+    request("/investigate", { method: "POST", body: { url, finding_id: findingId } }),
 };
